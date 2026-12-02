@@ -1,6 +1,7 @@
 require "aws-sdk-s3"
 require "aws-sdk-sqs"
 require "aws-sdk-ses"
+require "aws-sdk-ssm"
 require "wilbertils/version"
 require "wilbertils/search/locality_search"
 require "wilbertils/toggle"
@@ -31,6 +32,7 @@ require "wilbertils/localities/guardrails"
 require "wilbertils/localities/report"
 require "wilbertils/localities/timezone_csv"
 require "wilbertils/table_swap"
+require "wilbertils/creds"
 
 module Wilbertils
 end
