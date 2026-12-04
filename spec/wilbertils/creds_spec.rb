@@ -2,6 +2,7 @@ require 'spec_helper_lite'
 require 'wilbertils'
 require 'stringio'
 require 'timeout'
+require 'tempfile'
 require_relative '../support/memory_creds_store'
 
 describe Wilbertils::Creds do
@@ -152,6 +153,73 @@ describe Wilbertils::Creds do
     it 'requires configure first' do
       described_class.reset!
       expect { described_class.load! }.to raise_error(Wilbertils::Creds::NotConfigured)
+    end
+
+    describe 'checking the refs in ref_files' do
+      let(:errors) { [] }
+      let(:ref_file) do
+        Tempfile.new(['carriers', '.yml']).tap do |file|
+          file.write("acme:\n  username: \"#{ref('carriers/acme/username')}\"\n  password: \"#{ref('carriers/gone/password')}\"\n")
+          file.flush
+        end
+      end
+
+      def configure_with(files, on_error: ->(e) { errors << e })
+        described_class.configure(app: 'myapp', prefix: '/example/creds', store: store, logger: Logger.new(log),
+                                  ref_files: files, on_error: on_error)
+      end
+
+      after { ref_file.close! }
+
+      it 'reports refs the read did not return, by name, and still loads' do
+        configure_with([ref_file.path])
+        expect { described_class.load! }.not_to raise_error
+
+        expect(described_class).to be_loaded
+        expect(errors.map(&:class)).to eq([Wilbertils::Creds::Missing])
+        expect(errors.first.message).to include("#{prefix}/carriers/gone/password")
+        expect(errors.first.message).not_to include("#{prefix}/carriers/acme/username")
+        expect(log.string).to include("#{prefix}/carriers/gone/password")
+        expect(log.string).not_to include('acme-user')
+        expect(described_class.get("#{prefix}/carriers/acme/username")).to eq('acme-user')
+      end
+
+      it 'stays quiet when every ref is there' do
+        store.put("#{prefix}/carriers/gone/password", 'back')
+        configure_with([ref_file.path])
+        described_class.load!
+        expect(errors).to be_empty
+      end
+
+      it 'checks once, on the read, not on later calls' do
+        configure_with([ref_file.path])
+        described_class.load!
+        described_class.load!
+        expect(errors.size).to eq(1)
+      end
+
+      it 'does not let a missing ref file or a failing hook stop the load' do
+        configure_with(['/nonexistent/carriers.yml'])
+        expect { described_class.load! }.not_to raise_error
+        expect(log.string).to include('creds ref check for myapp failed')
+
+        configure_with([ref_file.path], on_error: ->(_) { raise 'hook down' })
+        expect { described_class.load! }.not_to raise_error
+        expect(described_class).to be_loaded
+      end
+
+      it 'counts a ref as there when the store answers for it, as a test store standing in for absent names does' do
+        allow(store).to receive(:missing) { |name| "stand-in:#{name}" }
+        configure_with([ref_file.path])
+        described_class.load!
+        expect(errors).to be_empty
+      end
+
+      it 'checks nothing without ref_files' do
+        configure_with([])
+        described_class.load!
+        expect(errors).to be_empty
+      end
     end
   end
 
