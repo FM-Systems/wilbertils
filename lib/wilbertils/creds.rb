@@ -37,7 +37,7 @@ module Wilbertils
       # app:                   this app's path segment under prefix
       # region:                AWS region for the SSM clients (defaults to the SDK's own lookup)
       # reload_check_interval: seconds between checks of the _reload marker
-      # ref_files:             files that hold ssm: refs, checked by `rake creds:verify`
+      # ref_files:             files that hold ssm: refs, checked by `rake creds:verify` and by the first load!
       # on_error:              optional callable, given errors from _reload checks and their re-reads
       # store:                 anything with fetch_path, fetch_value and missing; specs pass an in-memory one
       def configure(app:, prefix:, region: nil, logger: nil, reload_check_interval: 900, ref_files: [], on_error: nil, store: nil)
@@ -82,16 +82,20 @@ module Wilbertils
 
       # Reads every parameter for this app. Safe to call more than once; only the
       # first call reads. Raises if AWS can't be reached, so a process fails at
-      # start rather than on its first despatch.
+      # start rather than on its first despatch. A ref in ref_files that the read
+      # didn't return is reported (see check_refs) but doesn't stop the start.
       def load!
         ensure_configured!
+        read_now = false
         @load_mutex.synchronize do
           next if @snapshot
 
           @snapshot = read_snapshot(store)
           schedule_next_check
+          read_now = true
           log(:info, "loaded #{@snapshot.size} creds for #{app}")
         end
+        check_refs if read_now
         self
       end
 
@@ -188,6 +192,37 @@ module Wilbertils
         load! unless loaded?
         check_marker if check_due?
         @snapshot
+      end
+
+      # Runs once per process, after the first read. A parameter deleted or renamed
+      # since the deploy's creds:verify would otherwise surface only when a job
+      # first needs it, so the names missing from the read are logged and passed
+      # to on_error (names only). It doesn't raise: one missing credential
+      # shouldn't stop a process that every other credential works for, and
+      # resolving the missing ref still raises Missing in the caller that needs it.
+      # Runs after the lock is released, so an on_error hook that uses
+      # credentials can't deadlock.
+      def check_refs
+        return if ref_files.empty?
+
+        missing = Verifier.new(ref_files).names.reject { |name| resolvable?(name) }
+        return if missing.empty?
+
+        error = Missing.new("#{missing.size} ssm: ref(s) in #{app}'s ref_files were not in the read " \
+                            "(deleted, moved or not readable): #{missing.join(', ')}")
+        log(:error, error.message)
+        notify(error)
+      rescue StandardError => e
+        log(:error, "creds ref check for #{app} failed: #{e.class}: #{e.message}")
+      end
+
+      # Whether resolving name would answer rather than raise Missing; asks the
+      # store too, so a test store that stands in for absent names passes.
+      def resolvable?(name)
+        value_from(@snapshot, name)
+        true
+      rescue Missing
+        false
       end
 
       # The marker is read before the values, so a marker change made while the
