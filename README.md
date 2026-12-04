@@ -67,6 +67,10 @@ ACME:
   `lib/tasks/*.rake`; it runs after the app's `:environment` task, which must call `configure`.
   With no `ref_files` it checks nothing and passes. It scans the files' text, so an `ssm:/…` in a
   comment is checked too; write refs as full literal paths, since built ones (`"ssm:#{x}/…"`) are skipped.
+- The first `load!` in each process makes the same check against what it just read, so a parameter
+  deleted or renamed since the deploy is reported when a process starts, not when a job first needs
+  it. Missing names (never values) are logged at error and passed to `on_error` as a
+  `Wilbertils::Creds::Missing`; the process still starts, and only resolving a missing ref raises.
 - Calls to Parameter Store time out after 2 seconds to connect and 5 to read, with up to 3
   attempts (adaptive retries, which also back off if Parameter Store throttles), so an
   unreachable Parameter Store fails a `load!` in under 20 seconds rather than hanging for minutes.
