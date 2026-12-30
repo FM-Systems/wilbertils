@@ -25,6 +25,23 @@ Run docker commands with local wilbertils rather than the gem add `--env DEVELOP
 
 TODO: Write usage instructions here
 
+## Masking credentials in logs (`Wilbertils::LogRedactor`)
+
+`Wilbertils::LogRedactor.redact(content)` returns a copy of a hash, array or string that is safe to
+log. Credentials become `[FILTERED]` and everything else stays as it is.
+
+- By name: hash fields such as `password`, `client_secret` and `Authorization`, and parameters in a
+  URL or form, also when that is encoded itself.
+- By value: return a secret from a block and it is masked wherever it appears, e.g. in a JSON or XML
+  body: `redact(body) { account.secret }`.
+- Fields only your app has: pass a callable, e.g. `redact(content, ->(name, value) { name == 'pin' })`.
+
+It never raises: if the content can't be masked, it returns a placeholder.
+
+For `Net::HTTP` debug output, use
+`http.set_debug_output(Wilbertils::LogRedactor::DebugOutput.new($stdout))`. It masks by name only, so a
+credential in a JSON or XML body still shows.
+
 ## Credentials (`Wilbertils::Creds`)
 
 Credentials live in AWS SSM Parameter Store, not in git. Each value is a SecureString at
